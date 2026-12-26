@@ -524,6 +524,33 @@ export function subscribeToRevealedAnswer(
   );
 }
 
+export function subscribeToAllRevealedAnswers(
+  roomId: string,
+  onData: (revealed: RevealedAnswer[]) => void
+): Unsubscribe {
+  const db = requireDb();
+  return onSnapshot(
+    collection(db, 'rooms', roomId, 'revealedAnswers'),
+    (snap) => {
+      const items = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          questionId: docSnap.id,
+          questionNumber: Number(d.questionNumber ?? 1),
+          correctOption: (d.correctOption as OptionKey) ?? 'A',
+          explanation: d.explanation ? String(d.explanation) : null,
+          showExplanation: Boolean(d.showExplanation ?? false),
+          selectedOption: (d.selectedOption as OptionKey | null) ?? null,
+          isCorrect: Boolean(d.isCorrect ?? false),
+          revealedAt: (d.revealedAt as Timestamp) ?? null,
+        };
+      });
+      onData(items);
+    },
+    () => onData([])
+  );
+}
+
 export async function getAllRevealedAnswers(
   roomId: string
 ): Promise<Record<string, RevealedAnswer>> {

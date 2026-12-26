@@ -31,12 +31,17 @@ describe('scoring & lifelines utils', () => {
     expect(formatVirtualPrize(10000000)).toBe('₹1,00,00,000');
   });
 
-  it('computes accuracy and achieved virtual prize', () => {
+  it('computes accuracy and achieved virtual prize strictly from correct answers', () => {
     expect(calculateAccuracy(3, 4)).toBe(75);
     expect(calculateAccuracy(0, 0)).toBe(0);
     const ladder = generatePrizeLadder(10);
+    // 0 correct (even if 5 wrong) = ₹0
     expect(computeAchievedPrize(0, ladder)).toBe(0);
+    // 1 correct = step 1 amount, 3 correct = step 3 amount
     expect(computeAchievedPrize(1, ladder)).toBe(ladder[0].amount);
+    expect(computeAchievedPrize(3, ladder)).toBe(ladder[2].amount);
+    // Never exceeds ladder length
+    expect(computeAchievedPrize(99, ladder)).toBe(ladder[9].amount);
   });
 
   it('50:50 eliminates exactly two wrong options', () => {

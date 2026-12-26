@@ -36,6 +36,7 @@ import {
   setAnswerLock,
   setQuestionVisibility,
   showExplanationForQuestion,
+  subscribeToAllRevealedAnswers,
   subscribeToParticipants,
   subscribeToRevealedAnswer,
   subscribeToRoom,
@@ -57,7 +58,7 @@ import {
   type RoomParticipant,
   type RoomQuestion,
 } from '../../types';
-import { formatVirtualPrize } from '../../utils/scoring';
+import { computeAchievedPrize, formatVirtualPrize } from '../../utils/scoring';
 import { getFirebaseErrorMessage } from '../../utils/validation';
 
 export const LiveQuizPage: React.FC = () => {
@@ -74,6 +75,7 @@ export const LiveQuizPage: React.FC = () => {
   const [answerKey, setAnswerKey] = useState<RoomAnswerKey | null>(null);
   const [submission, setSubmission] = useState<AnswerSubmission | null>(null);
   const [revealed, setRevealed] = useState<RevealedAnswer | null>(null);
+  const [allRevealed, setAllRevealed] = useState<RevealedAnswer[]>([]);
 
   const [draftSelection, setDraftSelection] = useState<OptionKey | null>(null);
   const [loading, setLoading] = useState(true);
@@ -111,10 +113,12 @@ export const LiveQuizPage: React.FC = () => {
     );
 
     const unsubParticipants = subscribeToParticipants(roomId, setParticipants);
+    const unsubAllRevealed = subscribeToAllRevealedAnswers(roomId, setAllRevealed);
 
     return () => {
       unsubRoom();
       unsubParticipants();
+      unsubAllRevealed();
     };
   }, [roomId, navigate]);
 
@@ -243,7 +247,14 @@ export const LiveQuizPage: React.FC = () => {
       ? room.lifelines.fiftyFiftyEliminated
       : [];
 
-  const currentPrizeStep = room.prizeLadder[Math.max(0, room.currentQuestionOrder)];
+  // Earned prize strictly counts ONLY revealed correct answers (wrong/skipped = ₹0)
+  const correctRevealedCount = allRevealed.filter(
+    (r) => r.selectedOption !== null && r.isCorrect
+  ).length;
+  const incorrectRevealedCount = allRevealed.filter(
+    (r) => r.selectedOption !== null && !r.isCorrect
+  ).length;
+  const earnedPrize = computeAchievedPrize(correctRevealedCount, room.prizeLadder);
 
   const canContestantPick =
     !isHost &&
@@ -357,11 +368,12 @@ export const LiveQuizPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            {currentPrizeStep && (
-              <span className="hidden rounded-full border border-amber-400/45 bg-amber-500/15 px-3 py-1 font-mono text-xs font-extrabold text-amber-200 md:inline-flex">
-                {formatVirtualPrize(currentPrizeStep.amount)}
-              </span>
-            )}
+            <span
+              className="hidden rounded-full border border-amber-400/45 bg-amber-500/15 px-3 py-1 font-mono text-xs font-extrabold text-amber-200 md:inline-flex"
+              title="Earned from correct answers only (wrong answers add ₹0)"
+            >
+              Earned: {formatVirtualPrize(earnedPrize)}
+            </span>
             <span className="rounded-full border border-blue-400/35 bg-blue-500/15 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-100">
               {isHost ? 'Host' : 'Contestant'}
             </span>
@@ -634,11 +646,11 @@ export const LiveQuizPage: React.FC = () => {
             />
           )}
 
-          {/* Virtual Prize Ladder */}
+          {/* Virtual Prize Ladder (counts correct answers only) */}
           <PrizeLadderPanel
             ladder={room.prizeLadder}
-            currentQuestionNumber={question?.questionNumber ?? room.currentQuestionNumber}
-            currentOrder={room.currentQuestionOrder}
+            correctCount={correctRevealedCount}
+            incorrectCount={incorrectRevealedCount}
           />
         </main>
 
