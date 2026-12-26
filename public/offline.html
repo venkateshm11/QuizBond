@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#060d24" />
+    <title>Offline — QuizBond</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        background: radial-gradient(circle at 50% 25%, #172e73 0%, #091334 55%, #050a1c 100%);
+        color: #f8fafc;
+      }
+      .card {
+        max-width: 440px;
+        width: 100%;
+        padding: 36px 28px;
+        border-radius: 24px;
+        background: rgba(13, 27, 68, 0.85);
+        border: 1px solid rgba(245, 158, 11, 0.45);
+        text-align: center;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 64px;
+        height: 64px;
+        border-radius: 18px;
+        margin-bottom: 18px;
+        background: rgba(245, 158, 11, 0.14);
+        border: 1px solid rgba(245, 158, 11, 0.5);
+        color: #fbbf24;
+        font-weight: 800;
+        font-size: 24px;
+        letter-spacing: 1px;
+      }
+      h1 { font-size: 24px; margin-bottom: 10px; color: #fde68a; }
+      p { color: #cbd5e1; line-height: 1.55; margin-bottom: 24px; font-size: 15px; }
+      button {
+        padding: 12px 24px;
+        border-radius: 12px;
+        border: 1px solid rgba(253, 230, 138, 0.6);
+        background: linear-gradient(135deg, #f59e0b, #d97706);
+        color: #060d24;
+        font-weight: 700;
+        font-size: 15px;
+        cursor: pointer;
+      }
+      button:hover { filter: brightness(1.08); }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge">QB</div>
+      <h1>You are currently offline</h1>
+      <p>
+        QuizBond requires a live connection to synchronize questions, submissions, reveals, and chat between Host and Contestant.
+        No offline actions have been marked as saved. Reconnect to restore your active quiz.
+      </p>
+      <button onclick="window.location.reload()">Try Reconnecting</button>
+    </main>
+  </body>
+</html>

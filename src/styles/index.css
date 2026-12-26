@@ -1,0 +1,240 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  --color-navy-950: #040817;
+  --color-navy-900: #060d24;
+  --color-navy-850: #0a1536;
+  --color-navy-800: #0f1f4d;
+  --color-royal-700: #163074;
+  --color-royal-600: #1d4ed8;
+  --color-royal-500: #2563eb;
+  --color-gold-300: #fde68a;
+  --color-gold-400: #fbbf24;
+  --color-gold-500: #f59e0b;
+  --color-gold-600: #d97706;
+  --color-gold-700: #b45309;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    font-family: var(--font-sans);
+    background-color: #060d24;
+    color: #f8fafc;
+  }
+
+  body {
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(37, 99, 235, 0.28), transparent 65%),
+      radial-gradient(circle at 15% 25%, rgba(29, 78, 216, 0.16), transparent 45%),
+      radial-gradient(circle at 85% 75%, rgba(245, 158, 11, 0.08), transparent 45%),
+      linear-gradient(180deg, #07102c 0%, #060d24 55%, #040817 100%);
+    background-attachment: fixed;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+}
+
+/* Original QuizBond studio stage surfaces */
+.qb-stage-bg {
+  background-image:
+    radial-gradient(circle at 50% 10%, rgba(59, 130, 246, 0.24), transparent 50%),
+    radial-gradient(circle at 85% 20%, rgba(251, 191, 36, 0.08), transparent 35%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.014) 0px,
+      rgba(255, 255, 255, 0.014) 1px,
+      transparent 1px,
+      transparent 96px
+    ),
+    linear-gradient(180deg, #081232 0%, #060d24 65%, #040817 100%);
+}
+
+.qb-card {
+  background: linear-gradient(160deg, rgba(16, 33, 82, 0.88) 0%, rgba(9, 20, 52, 0.94) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.24);
+  box-shadow:
+    0 12px 36px rgba(2, 6, 23, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(14px);
+}
+
+.qb-card-royal {
+  background: linear-gradient(145deg, rgba(22, 48, 116, 0.82) 0%, rgba(10, 21, 54, 0.94) 100%);
+  border: 1px solid rgba(96, 165, 250, 0.28);
+  box-shadow:
+    0 12px 36px rgba(2, 6, 23, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.qb-gold-text {
+  background: linear-gradient(135deg, #fef3c7 0%, #fbbf24 48%, #d97706 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.qb-btn-gold {
+  background: linear-gradient(135deg, #fde68a 0%, #f59e0b 52%, #d97706 100%);
+  color: #060d24;
+  border: 1px solid rgba(254, 243, 199, 0.65);
+  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.3);
+  transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
+}
+
+.qb-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 8px 26px rgba(245, 158, 11, 0.42);
+}
+
+.qb-btn-gold:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.qb-btn-gold:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.qb-option-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  text-align: left;
+  border-radius: 1rem;
+  padding: 0.9rem 1.15rem;
+  background: linear-gradient(180deg, rgba(16, 36, 92, 0.95) 0%, rgba(10, 23, 60, 0.98) 100%);
+  border: 1.5px solid rgba(251, 191, 36, 0.42);
+  color: #f8fafc;
+  box-shadow: 0 4px 16px rgba(2, 6, 23, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform 160ms ease, border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.qb-option-btn:hover:not(:disabled) {
+  border-color: rgba(253, 230, 138, 0.9);
+  background: linear-gradient(180deg, rgba(29, 64, 152, 0.96) 0%, rgba(15, 34, 88, 0.98) 100%);
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.16), 0 8px 24px rgba(2, 6, 23, 0.45);
+  transform: translateY(-1px);
+}
+
+.qb-option-btn[data-state="selected"] {
+  border-color: #fbbf24;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28) 0%, rgba(217, 119, 6, 0.2) 100%);
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.35), 0 8px 26px rgba(245, 158, 11, 0.22);
+}
+
+.qb-option-btn[data-state="locked"] {
+  border-color: #f59e0b;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.34) 0%, rgba(180, 83, 9, 0.28) 100%);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.38);
+}
+
+.qb-option-btn[data-state="correct"] {
+  border-color: #34d399;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.36) 0%, rgba(5, 150, 105, 0.28) 100%);
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.45), 0 0 28px rgba(16, 185, 129, 0.35);
+  animation: qb-correct-pulse 0.6s ease;
+}
+
+.qb-option-btn[data-state="incorrect"] {
+  border-color: #f87171;
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.34) 0%, rgba(185, 28, 28, 0.28) 100%);
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.4), 0 0 24px rgba(239, 68, 68, 0.28);
+  animation: qb-wrong-shake 0.45s ease;
+}
+
+.qb-option-btn[data-state="eliminated"] {
+  opacity: 0.25;
+  filter: grayscale(0.8);
+  border-style: dashed;
+  pointer-events: none;
+}
+
+/* Native <dialog> styling */
+dialog.qb-dialog {
+  margin: auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  max-width: min(520px, calc(100vw - 2rem));
+  width: 100%;
+  color: inherit;
+}
+
+dialog.qb-dialog::backdrop {
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+/* Custom sleek scrollbars for chat & prize ladder */
+.qb-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.qb-scroll::-webkit-scrollbar-track {
+  background: rgba(6, 13, 36, 0.5);
+}
+.qb-scroll::-webkit-scrollbar-thumb {
+  background: rgba(251, 191, 36, 0.28);
+  border-radius: 9999px;
+}
+.qb-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(251, 191, 36, 0.48);
+}
+
+/* Animations */
+@keyframes qb-fade-slide {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes qb-correct-pulse {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.018); }
+  100% { transform: scale(1); }
+}
+
+@keyframes qb-wrong-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+}
+
+@keyframes qb-gold-shimmer {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+.animate-qb-enter {
+  animation: qb-fade-slide 0.28s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-qb-enter,
+  .qb-option-btn[data-state="correct"],
+  .qb-option-btn[data-state="incorrect"] {
+    animation: none !important;
+  }
+  .qb-option-btn,
+  .qb-btn-gold {
+    transition: none !important;
+  }
+}

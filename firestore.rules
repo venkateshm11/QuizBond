@@ -1,0 +1,1113 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — QuizBond (Firebase Spark Plan, No Functions)
+// ===============================================================
+//
+// Private, two-person live quiz PWA. Exactly two authenticated users
+// participate in each room: Host and Contestant. Answer keys are
+// strictly isolated in Host-only collections/subcollections.
+//
+// Collection: users/{userId}
+//   - uid: string (required, immutable, == userId)
+//   - displayName: string (required, 1..60 chars)
+//   - email: string (required, immutable, 3..200 chars)
+//   - createdAt: timestamp (required on create, immutable)
+//   - updatedAt: timestamp (optional/nullable)
+//   - stats: map (required: quizzesHosted, quizzesParticipated,
+//       totalQuestionsAnswered, correctAnswers — non-negative ints)
+//
+// Collection: quizzes/{quizId}
+//   - hostId: string (required, immutable, == request.auth.uid)
+//   - hostName: string (required, 1..60 chars)
+//   - title: string (required, 1..140 chars)
+//   - description: string (required, 0..1000 chars)
+//   - totalQuestions: int (required, 0..1000)
+//   - status: string (required, 'draft' | 'published')
+//   - lifelinesEnabled: bool (required)
+//   - strictMode: bool (required)
+//   - prizeLadder: list (required, max 1000 entries)
+//   - lifelineLimits: map (optional: fiftyFifty, audiencePoll, expertHint — ints 0..50)
+//   - createdAt: timestamp (required on create, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: quizzes/{quizId}/questions/{questionId} (Host only)
+//   - questionNumber: int (required, 1..10000)
+//   - questionText: string (required, 1..4000 chars)
+//   - options: map { A, B, C, D } of strings (0..1000 chars each)
+//   - correctOption: string (required, 'A'|'B'|'C'|'D')
+//   - explanation: string (required, 0..4000 chars)
+//   - hint: string (required, 0..1000 chars)
+//   - order: int (required, 0..10000)
+//
+// Collection: roomCodes/{roomCode} (get-only, NO list)
+//   - roomId: string (required, immutable, 1..150 chars)
+//   - hostId: string (required, immutable, == creator uid)
+//   - contestantId: string | null (null on create; claimed once)
+//   - designatedContestantEmail: string | null (3..200 chars if set)
+//   - status: string (required, 'waiting'|'active'|'paused'|'ended')
+//   - createdAt: timestamp (required on create, immutable)
+//
+// Collection: rooms/{roomId}
+//   - roomId, roomCode, quizId, hostId, createdAt (immutable)
+//   - quizTitle: string (1..160 chars)
+//   - hostName: string (1..60 chars)
+//   - contestantId: string | null (claimed once, cannot be overwritten)
+//   - designatedContestantEmail: string | null (3..200 chars if set)
+//   - contestantName: string | null (1..60 chars if set)
+//   - contestantReady: bool
+//   - totalQuestions: int (1..1000)
+//   - currentQuestionId: string | null (1..150 chars if set)
+//   - currentQuestionNumber: int (0..10000)
+//   - currentQuestionOrder: int (-1..10000)
+//   - questionOrderIds: list (max 1000)
+//   - skippedQuestionIds: list (max 1000)
+//   - status: 'waiting'|'active'|'paused'|'ended' (ended is terminal)
+//   - questionVisible, answerLocked, answerRevealed, explanationVisible: bool
+//   - lifelinesEnabled, strictMode: bool
+//   - prizeLadder: list (max 1000)
+//   - lifelines: map (bounded flags, questionIds, eliminated list, poll, hint; optional *Limit and *UsedCount ints 0..50)
+//   - startedAt, endedAt: timestamp | null
+//
+// Subcollection: rooms/{roomId}/participants/{userId}
+//   - uid, role (immutable; role matches host/contestant)
+//   - displayName: string (1..60 chars)
+//   - ready, online: bool
+//   - lastSeenAt: timestamp | null
+//   - joinedAt: timestamp | null (optional, immutable once set)
+//
+// Subcollection: rooms/{roomId}/questions/{questionId} (NO answers/hints!)
+//   - questionNumber: int (1..10000)
+//   - questionText: string (1..4000 chars)
+//   - options: map { A, B, C, D } of strings (0..1000 chars each)
+//   - order: int (0..10000)
+//   - Explicitly forbids: correctOption, explanation, hint
+//
+// Subcollection: rooms/{roomId}/answerKeys/{questionId} (HOST ONLY)
+//   - questionId: string (== questionId)
+//   - correctOption: 'A'|'B'|'C'|'D'
+//   - explanation: string (0..4000 chars)
+//   - hint: string (0..1000 chars)
+//
+// Subcollection: rooms/{roomId}/submissions/{questionId}
+//   - questionId: string (== questionId, immutable)
+//   - questionNumber: int (1..10000, immutable for host lock updates)
+//   - userId: string (== contestant uid, immutable)
+//   - selectedOption: 'A'|'B'|'C'|'D' (immutable for host lock updates)
+//   - submittedAt: timestamp | null (immutable for host lock updates)
+//   - locked: bool
+//
+// Subcollection: rooms/{roomId}/revealedAnswers/{questionId}
+//   - questionId: string (== questionId)
+//   - questionNumber: int (1..10000)
+//   - correctOption: 'A'|'B'|'C'|'D'
+//   - explanation: string | null (0..4000 chars if set)
+//   - showExplanation: bool
+//   - selectedOption: 'A'|'B'|'C'|'D' | null
+//   - isCorrect: bool
+//   - revealedAt: timestamp | null
+//
+// Subcollection: rooms/{roomId}/lifelineRequests/{requestId} (DEPRECATED — writes denied)
+//   Lifelines are strictly Host-controlled directly on rooms/{roomId}.lifelines.
+//   Legacy documents remain readable by room members only; all writes are blocked.
+//   - id: string (== requestId, immutable)
+//   - questionId: string (1..150 chars, immutable)
+//   - type: 'fiftyFifty'|'audiencePoll'|'expertHint' (immutable)
+//   - requestedBy: string (== contestant uid, immutable)
+//   - status: 'pending'|'fulfilled'|'rejected' ('pending' on create)
+//   - requestedAt: timestamp | null (immutable)
+//   - fulfilledAt: timestamp | null
+//
+// Subcollection: rooms/{roomId}/chat/{messageId} (append-only)
+//   - senderId: string (== request.auth.uid)
+//   - senderName: string (1..60 chars)
+//   - senderRole: 'host'|'contestant' (matches actual room role)
+//   - message: string (1..500 chars)
+//   - createdAt: timestamp
+//   - questionId: string | null (1..150 chars if set)
+//   - questionNumber: int | null (1..10000 if set)
+//   - replyToMessageId: string | null (1..150 chars if set)
+//   - replyToPreview: string | null (0..200 chars if set)
+//   - replyToSenderName: string | null (0..60 chars if set)
+//   - isQuickMessage: bool
+//
+// Subcollection: rooms/{roomId}/results/{userId}
+//   - roomId, quizTitle, userId, role, hostId, hostName, contestantId,
+//     contestantName, totalQuestions, correctAnswers, incorrectAnswers,
+//     unansweredQuestions, accuracy, virtualPrize, durationSeconds, endedAt
+//
+// Collection: history/{userId}/rooms/{roomId}
+//   - roomId, roomCode, quizTitle, role, hostId, hostName, contestantId,
+//     contestantName, totalQuestions, correctAnswers, incorrectAnswers,
+//     unansweredQuestions, accuracy, virtualPrize, status, createdAt, endedAt
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & Utility Helpers
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNullableString(val, minLen, maxLen) {
+      return val == null || isBoundedString(val, minLen, maxLen);
+    }
+
+    function isNullableTimestamp(val) {
+      return val == null || val is timestamp;
+    }
+
+    function isOptionKey(val) {
+      return val in ['A', 'B', 'C', 'D'];
+    }
+
+    function isValidOptionsMap(options) {
+      return options is map &&
+        options.keys().hasAll(['A', 'B', 'C', 'D']) &&
+        options.keys().hasOnly(['A', 'B', 'C', 'D']) &&
+        isBoundedString(options.A, 0, 1000) &&
+        isBoundedString(options.B, 0, 1000) &&
+        isBoundedString(options.C, 0, 1000) &&
+        isBoundedString(options.D, 0, 1000);
+    }
+
+    function isValidRoomStatus(status) {
+      return status in ['waiting', 'active', 'paused', 'ended'];
+    }
+
+    // Safely compare an optional designated email against the caller's auth token.
+    // Returns true when no email restriction is set, or when the token contains a
+    // matching lowercase email string.
+    function matchesDesignatedEmail(designatedEmail) {
+      return designatedEmail == null || (
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        designatedEmail == request.auth.token.email.lower()
+      );
+    }
+
+    // ===============================================================
+    // Room & Quiz Lookup Helpers (single get() per check)
+    // ===============================================================
+
+    function quizPath(quizId) {
+      return /databases/$(database)/documents/quizzes/$(quizId);
+    }
+
+    function isQuizHost(quizId) {
+      let quiz = get(quizPath(quizId));
+      return isSignedIn() &&
+        quiz != null &&
+        quiz.data.hostId == request.auth.uid;
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function isRoomHost(roomId) {
+      let room = get(roomPath(roomId));
+      return isSignedIn() &&
+        room != null &&
+        room.data.hostId == request.auth.uid;
+    }
+
+    function isRoomContestant(roomId) {
+      let room = get(roomPath(roomId));
+      return isSignedIn() &&
+        room != null &&
+        room.data.contestantId != null &&
+        room.data.contestantId == request.auth.uid;
+    }
+
+    function isRoomMember(roomId) {
+      let room = get(roomPath(roomId));
+      return isSignedIn() &&
+        room != null &&
+        (room.data.hostId == request.auth.uid ||
+         (room.data.contestantId != null && room.data.contestantId == request.auth.uid));
+    }
+
+    function canContestantSubmit(roomId) {
+      let room = get(roomPath(roomId));
+      return isSignedIn() &&
+        room != null &&
+        room.data.contestantId != null &&
+        room.data.contestantId == request.auth.uid &&
+        room.data.status == 'active' &&
+        room.data.answerLocked == false &&
+        room.data.answerRevealed == false;
+    }
+
+    function canContestantRequestLifeline(roomId) {
+      let room = get(roomPath(roomId));
+      return isSignedIn() &&
+        room != null &&
+        room.data.contestantId != null &&
+        room.data.contestantId == request.auth.uid &&
+        room.data.status == 'active' &&
+        room.data.lifelinesEnabled == true &&
+        room.data.strictMode == false;
+    }
+
+    // ===============================================================
+    // Domain Validators (used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUserStats(stats) {
+      return stats is map &&
+        hasRequiredFields(stats, [
+          'quizzesHosted',
+          'quizzesParticipated',
+          'totalQuestionsAnswered',
+          'correctAnswers'
+        ]) &&
+        hasOnlyAllowedFields(stats, [
+          'quizzesHosted',
+          'quizzesParticipated',
+          'totalQuestionsAnswered',
+          'correctAnswers'
+        ]) &&
+        stats.quizzesHosted is int && stats.quizzesHosted >= 0 &&
+        stats.quizzesParticipated is int && stats.quizzesParticipated >= 0 &&
+        stats.totalQuestionsAnswered is int && stats.totalQuestionsAnswered >= 0 &&
+        stats.correctAnswers is int && stats.correctAnswers >= 0;
+    }
+
+    function isValidUser(data, userId) {
+      return hasRequiredFields(data, ['uid', 'displayName', 'email', 'stats']) &&
+        hasOnlyAllowedFields(data, [
+          'uid',
+          'displayName',
+          'email',
+          'createdAt',
+          'updatedAt',
+          'stats'
+        ]) &&
+        data.uid == userId &&
+        isBoundedString(data.displayName, 1, 60) &&
+        isBoundedString(data.email, 3, 200) &&
+        isValidUserStats(data.stats) &&
+        (!('createdAt' in data) || isNullableTimestamp(data.createdAt)) &&
+        (!('updatedAt' in data) || isNullableTimestamp(data.updatedAt));
+    }
+
+    function isValidLifelineCount(val) {
+      return val is int && val >= 0 && val <= 50;
+    }
+
+    function isValidLifelineLimits(limits) {
+      return limits is map &&
+        hasRequiredFields(limits, ['fiftyFifty', 'audiencePoll', 'expertHint']) &&
+        hasOnlyAllowedFields(limits, ['fiftyFifty', 'audiencePoll', 'expertHint']) &&
+        isValidLifelineCount(limits.fiftyFifty) &&
+        isValidLifelineCount(limits.audiencePoll) &&
+        isValidLifelineCount(limits.expertHint);
+    }
+
+    function isValidQuiz(data) {
+      return hasRequiredFields(data, [
+          'hostId',
+          'hostName',
+          'title',
+          'description',
+          'totalQuestions',
+          'status',
+          'lifelinesEnabled',
+          'strictMode',
+          'prizeLadder',
+          'updatedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'hostId',
+          'hostName',
+          'title',
+          'description',
+          'totalQuestions',
+          'status',
+          'lifelinesEnabled',
+          'strictMode',
+          'prizeLadder',
+          'lifelineLimits',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isBoundedString(data.hostId, 1, 128) &&
+        isBoundedString(data.hostName, 1, 60) &&
+        isBoundedString(data.title, 1, 140) &&
+        isBoundedString(data.description, 0, 1000) &&
+        data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 1000 &&
+        data.status in ['draft', 'published'] &&
+        data.lifelinesEnabled is bool &&
+        data.strictMode is bool &&
+        data.prizeLadder is list && data.prizeLadder.size() <= 1000 &&
+        (!('lifelineLimits' in data) || isValidLifelineLimits(data.lifelineLimits)) &&
+        (!('createdAt' in data) || isNullableTimestamp(data.createdAt)) &&
+        isNullableTimestamp(data.updatedAt);
+    }
+
+    function isValidQuizQuestion(data) {
+      return hasRequiredFields(data, [
+          'questionNumber',
+          'questionText',
+          'options',
+          'correctOption',
+          'explanation',
+          'hint',
+          'order'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'questionNumber',
+          'questionText',
+          'options',
+          'correctOption',
+          'explanation',
+          'hint',
+          'order'
+        ]) &&
+        data.questionNumber is int && data.questionNumber >= 1 && data.questionNumber <= 10000 &&
+        isBoundedString(data.questionText, 1, 4000) &&
+        isValidOptionsMap(data.options) &&
+        isOptionKey(data.correctOption) &&
+        isBoundedString(data.explanation, 0, 4000) &&
+        isBoundedString(data.hint, 0, 1000) &&
+        data.order is int && data.order >= 0 && data.order <= 10000;
+    }
+
+    function isValidRoomCode(data) {
+      return hasRequiredFields(data, [
+          'roomId',
+          'hostId',
+          'contestantId',
+          'designatedContestantEmail',
+          'status',
+          'createdAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'roomId',
+          'hostId',
+          'contestantId',
+          'designatedContestantEmail',
+          'status',
+          'createdAt'
+        ]) &&
+        isBoundedString(data.roomId, 1, 150) &&
+        isBoundedString(data.hostId, 1, 128) &&
+        isNullableString(data.contestantId, 1, 128) &&
+        isNullableString(data.designatedContestantEmail, 3, 200) &&
+        isValidRoomStatus(data.status) &&
+        isNullableTimestamp(data.createdAt);
+    }
+
+    function isValidAudiencePoll(poll) {
+      return poll == null || (
+        poll is map &&
+        hasRequiredFields(poll, ['A', 'B', 'C', 'D']) &&
+        hasOnlyAllowedFields(poll, ['A', 'B', 'C', 'D']) &&
+        poll.A is number && poll.A >= 0 && poll.A <= 100 &&
+        poll.B is number && poll.B >= 0 && poll.B <= 100 &&
+        poll.C is number && poll.C >= 0 && poll.C <= 100 &&
+        poll.D is number && poll.D >= 0 && poll.D <= 100
+      );
+    }
+
+    function isValidRoomLifelines(ll) {
+      return ll is map &&
+        hasRequiredFields(ll, [
+          'fiftyFiftyUsed',
+          'fiftyFiftyQuestionId',
+          'fiftyFiftyEliminated',
+          'audiencePollUsed',
+          'audiencePollQuestionId',
+          'audiencePollData',
+          'expertHintUsed',
+          'expertHintQuestionId',
+          'expertHintText'
+        ]) &&
+        hasOnlyAllowedFields(ll, [
+          'fiftyFiftyUsed',
+          'fiftyFiftyQuestionId',
+          'fiftyFiftyEliminated',
+          'fiftyFiftyLimit',
+          'fiftyFiftyUsedCount',
+          'audiencePollUsed',
+          'audiencePollQuestionId',
+          'audiencePollData',
+          'audiencePollLimit',
+          'audiencePollUsedCount',
+          'expertHintUsed',
+          'expertHintQuestionId',
+          'expertHintText',
+          'expertHintLimit',
+          'expertHintUsedCount'
+        ]) &&
+        ll.fiftyFiftyUsed is bool &&
+        isNullableString(ll.fiftyFiftyQuestionId, 1, 150) &&
+        ll.fiftyFiftyEliminated is list && ll.fiftyFiftyEliminated.size() <= 4 &&
+        (!('fiftyFiftyLimit' in ll) || isValidLifelineCount(ll.fiftyFiftyLimit)) &&
+        (!('fiftyFiftyUsedCount' in ll) || isValidLifelineCount(ll.fiftyFiftyUsedCount)) &&
+        ll.audiencePollUsed is bool &&
+        isNullableString(ll.audiencePollQuestionId, 1, 150) &&
+        isValidAudiencePoll(ll.audiencePollData) &&
+        (!('audiencePollLimit' in ll) || isValidLifelineCount(ll.audiencePollLimit)) &&
+        (!('audiencePollUsedCount' in ll) || isValidLifelineCount(ll.audiencePollUsedCount)) &&
+        ll.expertHintUsed is bool &&
+        isNullableString(ll.expertHintQuestionId, 1, 150) &&
+        isNullableString(ll.expertHintText, 0, 2000) &&
+        (!('expertHintLimit' in ll) || isValidLifelineCount(ll.expertHintLimit)) &&
+        (!('expertHintUsedCount' in ll) || isValidLifelineCount(ll.expertHintUsedCount));
+    }
+
+    function isValidRoom(data, roomId) {
+      return hasRequiredFields(data, [
+          'roomId',
+          'roomCode',
+          'quizId',
+          'quizTitle',
+          'hostId',
+          'hostName',
+          'contestantId',
+          'designatedContestantEmail',
+          'contestantName',
+          'contestantReady',
+          'totalQuestions',
+          'currentQuestionId',
+          'currentQuestionNumber',
+          'currentQuestionOrder',
+          'questionOrderIds',
+          'skippedQuestionIds',
+          'status',
+          'questionVisible',
+          'answerLocked',
+          'answerRevealed',
+          'explanationVisible',
+          'lifelinesEnabled',
+          'strictMode',
+          'prizeLadder',
+          'lifelines',
+          'createdAt',
+          'startedAt',
+          'endedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'roomId',
+          'roomCode',
+          'quizId',
+          'quizTitle',
+          'hostId',
+          'hostName',
+          'contestantId',
+          'designatedContestantEmail',
+          'contestantName',
+          'contestantReady',
+          'totalQuestions',
+          'currentQuestionId',
+          'currentQuestionNumber',
+          'currentQuestionOrder',
+          'questionOrderIds',
+          'skippedQuestionIds',
+          'status',
+          'questionVisible',
+          'answerLocked',
+          'answerRevealed',
+          'explanationVisible',
+          'lifelinesEnabled',
+          'strictMode',
+          'prizeLadder',
+          'lifelines',
+          'createdAt',
+          'startedAt',
+          'endedAt'
+        ]) &&
+        data.roomId == roomId &&
+        isBoundedString(data.roomCode, 4, 12) &&
+        isBoundedString(data.quizId, 1, 150) &&
+        isBoundedString(data.quizTitle, 1, 160) &&
+        isBoundedString(data.hostId, 1, 128) &&
+        isBoundedString(data.hostName, 1, 60) &&
+        isNullableString(data.contestantId, 1, 128) &&
+        isNullableString(data.designatedContestantEmail, 3, 200) &&
+        isNullableString(data.contestantName, 1, 60) &&
+        data.contestantReady is bool &&
+        data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 1000 &&
+        isNullableString(data.currentQuestionId, 1, 150) &&
+        data.currentQuestionNumber is int && data.currentQuestionNumber >= 0 && data.currentQuestionNumber <= 10000 &&
+        data.currentQuestionOrder is int && data.currentQuestionOrder >= -1 && data.currentQuestionOrder <= 10000 &&
+        data.questionOrderIds is list && data.questionOrderIds.size() <= 1000 &&
+        data.skippedQuestionIds is list && data.skippedQuestionIds.size() <= 1000 &&
+        isValidRoomStatus(data.status) &&
+        data.questionVisible is bool &&
+        data.answerLocked is bool &&
+        data.answerRevealed is bool &&
+        data.explanationVisible is bool &&
+        data.lifelinesEnabled is bool &&
+        data.strictMode is bool &&
+        data.prizeLadder is list && data.prizeLadder.size() <= 1000 &&
+        isValidRoomLifelines(data.lifelines) &&
+        isNullableTimestamp(data.createdAt) &&
+        isNullableTimestamp(data.startedAt) &&
+        isNullableTimestamp(data.endedAt);
+    }
+
+    function isValidParticipant(data, userId) {
+      return hasRequiredFields(data, ['uid', 'displayName', 'role', 'ready', 'online', 'lastSeenAt']) &&
+        hasOnlyAllowedFields(data, ['uid', 'displayName', 'role', 'ready', 'online', 'lastSeenAt', 'joinedAt']) &&
+        data.uid == userId &&
+        isBoundedString(data.displayName, 1, 60) &&
+        data.role in ['host', 'contestant'] &&
+        data.ready is bool &&
+        data.online is bool &&
+        isNullableTimestamp(data.lastSeenAt) &&
+        (!('joinedAt' in data) || isNullableTimestamp(data.joinedAt));
+    }
+
+    function isValidRoomQuestion(data) {
+      return !data.keys().hasAny(['correctOption', 'explanation', 'hint']) &&
+        hasRequiredFields(data, ['questionNumber', 'questionText', 'options', 'order']) &&
+        hasOnlyAllowedFields(data, ['questionNumber', 'questionText', 'options', 'order']) &&
+        data.questionNumber is int && data.questionNumber >= 1 && data.questionNumber <= 10000 &&
+        isBoundedString(data.questionText, 1, 4000) &&
+        isValidOptionsMap(data.options) &&
+        data.order is int && data.order >= 0 && data.order <= 10000;
+    }
+
+    function isValidAnswerKey(data, questionId) {
+      return hasRequiredFields(data, ['questionId', 'correctOption', 'explanation', 'hint']) &&
+        hasOnlyAllowedFields(data, ['questionId', 'correctOption', 'explanation', 'hint']) &&
+        data.questionId == questionId &&
+        isOptionKey(data.correctOption) &&
+        isBoundedString(data.explanation, 0, 4000) &&
+        isBoundedString(data.hint, 0, 1000);
+    }
+
+    function isValidSubmission(data, questionId) {
+      return hasRequiredFields(data, [
+          'questionId',
+          'questionNumber',
+          'userId',
+          'selectedOption',
+          'submittedAt',
+          'locked'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'questionId',
+          'questionNumber',
+          'userId',
+          'selectedOption',
+          'submittedAt',
+          'locked'
+        ]) &&
+        data.questionId == questionId &&
+        data.questionNumber is int && data.questionNumber >= 1 && data.questionNumber <= 10000 &&
+        isBoundedString(data.userId, 1, 128) &&
+        isOptionKey(data.selectedOption) &&
+        isNullableTimestamp(data.submittedAt) &&
+        data.locked is bool;
+    }
+
+    function isValidRevealedAnswer(data, questionId) {
+      return hasRequiredFields(data, [
+          'questionId',
+          'questionNumber',
+          'correctOption',
+          'explanation',
+          'showExplanation',
+          'selectedOption',
+          'isCorrect',
+          'revealedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'questionId',
+          'questionNumber',
+          'correctOption',
+          'explanation',
+          'showExplanation',
+          'selectedOption',
+          'isCorrect',
+          'revealedAt'
+        ]) &&
+        data.questionId == questionId &&
+        data.questionNumber is int && data.questionNumber >= 1 && data.questionNumber <= 10000 &&
+        isOptionKey(data.correctOption) &&
+        isNullableString(data.explanation, 0, 4000) &&
+        data.showExplanation is bool &&
+        (data.selectedOption == null || isOptionKey(data.selectedOption)) &&
+        data.isCorrect is bool &&
+        isNullableTimestamp(data.revealedAt);
+    }
+
+    function isValidLifelineRequest(data, requestId) {
+      return hasRequiredFields(data, [
+          'id',
+          'questionId',
+          'type',
+          'requestedBy',
+          'status',
+          'requestedAt',
+          'fulfilledAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'id',
+          'questionId',
+          'type',
+          'requestedBy',
+          'status',
+          'requestedAt',
+          'fulfilledAt'
+        ]) &&
+        data.id == requestId &&
+        isBoundedString(data.questionId, 1, 150) &&
+        data.type in ['fiftyFifty', 'audiencePoll', 'expertHint'] &&
+        isBoundedString(data.requestedBy, 1, 128) &&
+        data.status in ['pending', 'fulfilled', 'rejected'] &&
+        isNullableTimestamp(data.requestedAt) &&
+        isNullableTimestamp(data.fulfilledAt);
+    }
+
+    function isValidChatMessage(data) {
+      return hasRequiredFields(data, [
+          'senderId',
+          'senderName',
+          'senderRole',
+          'message',
+          'createdAt',
+          'questionId',
+          'questionNumber',
+          'replyToMessageId',
+          'replyToPreview',
+          'replyToSenderName',
+          'isQuickMessage'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'senderId',
+          'senderName',
+          'senderRole',
+          'message',
+          'createdAt',
+          'questionId',
+          'questionNumber',
+          'replyToMessageId',
+          'replyToPreview',
+          'replyToSenderName',
+          'isQuickMessage'
+        ]) &&
+        isBoundedString(data.senderId, 1, 128) &&
+        isBoundedString(data.senderName, 1, 60) &&
+        data.senderRole in ['host', 'contestant'] &&
+        isBoundedString(data.message, 1, 500) &&
+        isNullableTimestamp(data.createdAt) &&
+        isNullableString(data.questionId, 1, 150) &&
+        (data.questionNumber == null || (data.questionNumber is int && data.questionNumber >= 0 && data.questionNumber <= 10000)) &&
+        isNullableString(data.replyToMessageId, 1, 150) &&
+        isNullableString(data.replyToPreview, 0, 200) &&
+        isNullableString(data.replyToSenderName, 0, 60) &&
+        data.isQuickMessage is bool;
+    }
+
+    function isValidQuizResult(data, roomId, userId) {
+      return hasRequiredFields(data, [
+          'roomId',
+          'quizTitle',
+          'userId',
+          'role',
+          'hostId',
+          'hostName',
+          'contestantId',
+          'contestantName',
+          'totalQuestions',
+          'correctAnswers',
+          'incorrectAnswers',
+          'unansweredQuestions',
+          'accuracy',
+          'virtualPrize',
+          'durationSeconds',
+          'endedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'roomId',
+          'quizTitle',
+          'userId',
+          'role',
+          'hostId',
+          'hostName',
+          'contestantId',
+          'contestantName',
+          'totalQuestions',
+          'correctAnswers',
+          'incorrectAnswers',
+          'unansweredQuestions',
+          'accuracy',
+          'virtualPrize',
+          'durationSeconds',
+          'endedAt'
+        ]) &&
+        data.roomId == roomId &&
+        isBoundedString(data.quizTitle, 1, 160) &&
+        data.userId == userId &&
+        data.role in ['host', 'contestant'] &&
+        isBoundedString(data.hostId, 1, 128) &&
+        isBoundedString(data.hostName, 1, 60) &&
+        isNullableString(data.contestantId, 1, 128) &&
+        isNullableString(data.contestantName, 1, 60) &&
+        data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 1000 &&
+        data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= 1000 &&
+        data.incorrectAnswers is int && data.incorrectAnswers >= 0 && data.incorrectAnswers <= 1000 &&
+        data.unansweredQuestions is int && data.unansweredQuestions >= 0 && data.unansweredQuestions <= 1000 &&
+        data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100 &&
+        data.virtualPrize is number && data.virtualPrize >= 0 && data.virtualPrize <= 1000000000000 &&
+        data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 8640000 &&
+        isNullableTimestamp(data.endedAt);
+    }
+
+    function isValidHistoryEntry(data, roomId) {
+      return hasRequiredFields(data, [
+          'roomId',
+          'roomCode',
+          'quizTitle',
+          'role',
+          'hostId',
+          'hostName',
+          'contestantId',
+          'contestantName',
+          'totalQuestions',
+          'correctAnswers',
+          'incorrectAnswers',
+          'unansweredQuestions',
+          'accuracy',
+          'virtualPrize',
+          'status',
+          'createdAt',
+          'endedAt'
+        ]) &&
+        hasOnlyAllowedFields(data, [
+          'roomId',
+          'roomCode',
+          'quizTitle',
+          'role',
+          'hostId',
+          'hostName',
+          'contestantId',
+          'contestantName',
+          'totalQuestions',
+          'correctAnswers',
+          'incorrectAnswers',
+          'unansweredQuestions',
+          'accuracy',
+          'virtualPrize',
+          'status',
+          'createdAt',
+          'endedAt'
+        ]) &&
+        data.roomId == roomId &&
+        isBoundedString(data.roomCode, 4, 12) &&
+        isBoundedString(data.quizTitle, 1, 160) &&
+        data.role in ['host', 'contestant'] &&
+        isBoundedString(data.hostId, 1, 128) &&
+        isBoundedString(data.hostName, 1, 60) &&
+        isNullableString(data.contestantId, 1, 128) &&
+        isNullableString(data.contestantName, 1, 60) &&
+        data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 1000 &&
+        data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= 1000 &&
+        data.incorrectAnswers is int && data.incorrectAnswers >= 0 && data.incorrectAnswers <= 1000 &&
+        data.unansweredQuestions is int && data.unansweredQuestions >= 0 && data.unansweredQuestions <= 1000 &&
+        data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100 &&
+        data.virtualPrize is number && data.virtualPrize >= 0 && data.virtualPrize <= 1000000000000 &&
+        isValidRoomStatus(data.status) &&
+        isNullableTimestamp(data.createdAt) &&
+        isNullableTimestamp(data.endedAt);
+    }
+
+    // ===============================================================
+    // 1. users/{userId} — strictly private (contains email/PII)
+    // ===============================================================
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        ('createdAt' in request.resource.data) &&
+        request.resource.data.createdAt is timestamp;
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data, userId) &&
+        areImmutableFieldsUnchanged(['uid', 'createdAt', 'email']);
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // 2. quizzes/{quizId} — Host's private reusable quiz library
+    // ===============================================================
+
+    match /quizzes/{quizId} {
+      allow read: if isSignedIn() && resource.data.hostId == request.auth.uid;
+      allow create: if isSignedIn() &&
+        request.resource.data.hostId == request.auth.uid &&
+        isValidQuiz(request.resource.data) &&
+        ('createdAt' in request.resource.data) &&
+        request.resource.data.createdAt is timestamp;
+      allow update: if isSignedIn() &&
+        resource.data.hostId == request.auth.uid &&
+        request.resource.data.hostId == resource.data.hostId &&
+        areImmutableFieldsUnchanged(['hostId', 'createdAt']) &&
+        isValidQuiz(request.resource.data);
+      allow delete: if isSignedIn() && resource.data.hostId == request.auth.uid;
+
+      match /questions/{questionId} {
+        allow read: if isQuizHost(quizId);
+        allow create, update: if isQuizHost(quizId) &&
+          isValidQuizQuestion(request.resource.data);
+        allow delete: if isQuizHost(quizId);
+      }
+    }
+
+    // ===============================================================
+    // 3. roomCodes/{roomCode} — short code -> roomId lookup (NO list)
+    // ===============================================================
+
+    match /roomCodes/{roomCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        request.resource.data.hostId == request.auth.uid &&
+        request.resource.data.contestantId == null &&
+        request.resource.data.status == 'waiting' &&
+        request.resource.data.createdAt is timestamp &&
+        isValidRoomCode(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidRoomCode(request.resource.data) &&
+        (
+          // Host updating status; hostId, roomId, createdAt immutable; contestantId cannot be overwritten
+          (resource.data.hostId == request.auth.uid &&
+           areImmutableFieldsUnchanged(['hostId', 'roomId', 'createdAt']) &&
+           (resource.data.contestantId == null ||
+            request.resource.data.contestantId == resource.data.contestantId)) ||
+          // Contestant claiming an empty waiting room code
+          (resource.data.contestantId == null &&
+           resource.data.status == 'waiting' &&
+           request.auth.uid != resource.data.hostId &&
+           matchesDesignatedEmail(resource.data.designatedContestantEmail) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contestantId']) &&
+           request.resource.data.contestantId == request.auth.uid)
+        );
+      allow delete: if isSignedIn() && resource.data.hostId == request.auth.uid;
+    }
+
+    // ===============================================================
+    // 4. rooms/{roomId} & Subcollections
+    // ===============================================================
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && (
+        resource.data.hostId == request.auth.uid ||
+        (resource.data.contestantId != null && resource.data.contestantId == request.auth.uid) ||
+        (resource.data.contestantId == null &&
+         resource.data.status == 'waiting' &&
+         matchesDesignatedEmail(resource.data.designatedContestantEmail))
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.hostId == request.auth.uid ||
+        resource.data.contestantId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+        request.resource.data.hostId == request.auth.uid &&
+        request.resource.data.contestantId == null &&
+        request.resource.data.status == 'waiting' &&
+        request.resource.data.createdAt is timestamp &&
+        isValidRoom(request.resource.data, roomId);
+
+      allow update: if isSignedIn() &&
+        isValidRoom(request.resource.data, roomId) &&
+        (
+          // Host controls: immutable identifiers, terminal 'ended', must have contestant to start
+          (resource.data.hostId == request.auth.uid &&
+           areImmutableFieldsUnchanged(['hostId', 'roomId', 'roomCode', 'quizId', 'createdAt']) &&
+           (resource.data.contestantId == null ||
+            request.resource.data.contestantId == resource.data.contestantId) &&
+           (resource.data.status != 'ended' || request.resource.data.status == 'ended') &&
+           (!(resource.data.status == 'waiting' && request.resource.data.status == 'active') ||
+            resource.data.contestantId != null)) ||
+          // Contestant joining empty waiting room
+          (resource.data.contestantId == null &&
+           resource.data.status == 'waiting' &&
+           request.auth.uid != resource.data.hostId &&
+           matchesDesignatedEmail(resource.data.designatedContestantEmail) &&
+           request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['contestantId', 'contestantName', 'contestantReady']) &&
+           request.resource.data.contestantId == request.auth.uid &&
+           isBoundedString(request.resource.data.contestantName, 1, 60) &&
+           request.resource.data.contestantReady is bool) ||
+          // Joined Contestant toggling ready (or updating display name) in waiting room
+          (resource.data.contestantId != null &&
+           resource.data.contestantId == request.auth.uid &&
+           resource.data.status == 'waiting' &&
+           request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['contestantReady', 'contestantName']) &&
+           request.resource.data.contestantReady is bool &&
+           isBoundedString(request.resource.data.contestantName, 1, 60))
+        );
+
+      allow delete: if isSignedIn() &&
+        resource.data.hostId == request.auth.uid &&
+        resource.data.status == 'waiting';
+
+      // 5. rooms/{roomId}/participants/{userId}
+      match /participants/{userId} {
+        allow read: if isRoomMember(roomId);
+        allow create: if isRoomMember(roomId) &&
+          request.auth.uid == userId &&
+          isValidParticipant(request.resource.data, userId) &&
+          ((isRoomHost(roomId) && request.resource.data.role == 'host') ||
+           (isRoomContestant(roomId) && request.resource.data.role == 'contestant'));
+        allow update: if isRoomMember(roomId) &&
+          request.auth.uid == userId &&
+          isValidParticipant(request.resource.data, userId) &&
+          areImmutableFieldsUnchanged(['uid', 'role']) &&
+          (!('joinedAt' in resource.data) ||
+           resource.data.joinedAt == null ||
+           request.resource.data.joinedAt == resource.data.joinedAt) &&
+          ((isRoomHost(roomId) && request.resource.data.role == 'host') ||
+           (isRoomContestant(roomId) && request.resource.data.role == 'contestant'));
+        allow delete: if isRoomHost(roomId);
+      }
+
+      // 6. rooms/{roomId}/questions/{questionId} — safe for Contestant (no answers!)
+      match /questions/{questionId} {
+        allow read: if isRoomMember(roomId);
+        allow create, update: if isRoomHost(roomId) &&
+          isValidRoomQuestion(request.resource.data);
+        allow delete: if isRoomHost(roomId);
+      }
+
+      // 7. rooms/{roomId}/answerKeys/{questionId} — HOST ONLY
+      match /answerKeys/{questionId} {
+        allow read: if isRoomHost(roomId);
+        allow create, update: if isRoomHost(roomId) &&
+          isValidAnswerKey(request.resource.data, questionId);
+        allow delete: if isRoomHost(roomId);
+      }
+
+      // 8. rooms/{roomId}/submissions/{questionId}
+      match /submissions/{questionId} {
+        allow read: if isRoomMember(roomId);
+        allow create: if isSignedIn() &&
+          canContestantSubmit(roomId) &&
+          request.resource.data.userId == request.auth.uid &&
+          isValidSubmission(request.resource.data, questionId);
+        allow update: if isSignedIn() &&
+          isValidSubmission(request.resource.data, questionId) &&
+          (
+            // Contestant changing answer before lock/reveal
+            (canContestantSubmit(roomId) &&
+             resource.data.userId == request.auth.uid &&
+             resource.data.locked == false &&
+             request.resource.data.userId == resource.data.userId &&
+             request.resource.data.questionId == resource.data.questionId) ||
+            // Host updating lock state only (cannot tamper with selectedOption)
+            (isRoomHost(roomId) &&
+             areImmutableFieldsUnchanged([
+               'userId',
+               'questionId',
+               'questionNumber',
+               'selectedOption',
+               'submittedAt'
+             ]))
+          );
+        allow delete: if isRoomHost(roomId);
+      }
+
+      // 9. rooms/{roomId}/revealedAnswers/{questionId}
+      match /revealedAnswers/{questionId} {
+        allow read: if isRoomMember(roomId);
+        allow create, update: if isRoomHost(roomId) &&
+          isValidRevealedAnswer(request.resource.data, questionId);
+        allow delete: if isRoomHost(roomId);
+      }
+
+      // 10. rooms/{roomId}/lifelineRequests/{requestId} — disabled for writes
+      // Lifelines are strictly Host-controlled directly on rooms/{roomId}.lifelines.
+      // Read stays scoped to room members for legacy records; all writes are denied.
+      match /lifelineRequests/{requestId} {
+        allow read: if isRoomMember(roomId);
+        allow write: if false;
+      }
+
+      // 11. rooms/{roomId}/chat/{messageId} — append-only
+      match /chat/{messageId} {
+        allow read: if isRoomMember(roomId);
+        allow create: if isRoomMember(roomId) &&
+          request.resource.data.senderId == request.auth.uid &&
+          isValidChatMessage(request.resource.data) &&
+          ((isRoomHost(roomId) && request.resource.data.senderRole == 'host') ||
+           (isRoomContestant(roomId) && request.resource.data.senderRole == 'contestant'));
+        allow update, delete: if false;
+      }
+
+      // 12. rooms/{roomId}/results/{userId}
+      match /results/{userId} {
+        allow read: if isRoomMember(roomId);
+        allow create, update: if isRoomHost(roomId) &&
+          isValidQuizResult(request.resource.data, roomId, userId);
+        allow delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // 13. history/{userId}/rooms/{roomId}
+    // ===============================================================
+
+    match /history/{userId}/rooms/{roomId} {
+      allow read: if isOwner(userId);
+      allow create: if isSignedIn() &&
+        isValidHistoryEntry(request.resource.data, roomId) &&
+        request.resource.data.createdAt is timestamp &&
+        (
+          (request.auth.uid == userId &&
+           (isRoomHost(roomId) || isRoomContestant(roomId))) ||
+          (isRoomHost(roomId) && get(roomPath(roomId)).data.contestantId == userId)
+        );
+      allow update: if isSignedIn() &&
+        isValidHistoryEntry(request.resource.data, roomId) &&
+        areImmutableFieldsUnchanged(['roomId', 'roomCode', 'hostId', 'role', 'createdAt']) &&
+        (
+          request.auth.uid == userId ||
+          (isRoomHost(roomId) && get(roomPath(roomId)).data.contestantId == userId)
+        );
+      allow delete: if isOwner(userId);
+    }
+
+    // ===============================================================
+    // Default Deny — block all other paths
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
