@@ -58,7 +58,7 @@ import {
   type RoomParticipant,
   type RoomQuestion,
 } from '../../types';
-import { computeAchievedPrize, formatVirtualPrize } from '../../utils/scoring';
+import { computeMekPrize, formatVirtualPrize } from '../../utils/scoring';
 import { getFirebaseErrorMessage } from '../../utils/validation';
 
 export const LiveQuizPage: React.FC = () => {
@@ -247,14 +247,22 @@ export const LiveQuizPage: React.FC = () => {
       ? room.lifelines.fiftyFiftyEliminated
       : [];
 
-  // Earned prize strictly counts ONLY revealed correct answers (wrong/skipped = ₹0)
+  // MEK / KBC deduction rule: wrong answer drops back to last locked Safe Level (or ₹0)
   const correctRevealedCount = allRevealed.filter(
     (r) => r.selectedOption !== null && r.isCorrect
   ).length;
   const incorrectRevealedCount = allRevealed.filter(
     (r) => r.selectedOption !== null && !r.isCorrect
   ).length;
-  const earnedPrize = computeAchievedPrize(correctRevealedCount, room.prizeLadder);
+  const mekState = computeMekPrize(
+    allRevealed.map((r) => ({
+      answered: r.selectedOption !== null,
+      isCorrect: r.isCorrect,
+      timestampMs: r.revealedAt ? r.revealedAt.toMillis() : undefined,
+      order: r.questionNumber,
+    })),
+    room.prizeLadder
+  );
 
   const canContestantPick =
     !isHost &&
@@ -370,9 +378,9 @@ export const LiveQuizPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <span
               className="hidden rounded-full border border-amber-400/45 bg-amber-500/15 px-3 py-1 font-mono text-xs font-extrabold text-amber-200 md:inline-flex"
-              title="Earned from correct answers only (wrong answers add ₹0)"
+              title={`Current prize: ${formatVirtualPrize(mekState.currentPrize)} · Safe level: ${formatVirtualPrize(mekState.safePrize)} (wrong answer drops to safe level)`}
             >
-              Earned: {formatVirtualPrize(earnedPrize)}
+              Prize: {formatVirtualPrize(mekState.currentPrize)}
             </span>
             <span className="rounded-full border border-blue-400/35 bg-blue-500/15 px-2.5 py-1 text-[11px] font-bold uppercase text-blue-100">
               {isHost ? 'Host' : 'Contestant'}
@@ -555,8 +563,15 @@ export const LiveQuizPage: React.FC = () => {
                           </>
                         ) : (
                           <>
-                            <XCircle className="h-5 w-5 text-red-300" />
-                            Incorrect — Correct Answer is Option {revealed.correctOption}
+                            <XCircle className="h-5 w-5 shrink-0 text-red-300" />
+                            <span>
+                              Incorrect — Correct Answer is Option {revealed.correctOption}
+                              {mekState.droppedAmount > 0 && (
+                                <span className="ml-2 inline-block rounded-md bg-red-500/30 px-2 py-0.5 text-xs font-bold text-red-100">
+                                  −{formatVirtualPrize(mekState.droppedAmount)} (dropped to {formatVirtualPrize(mekState.safePrize)})
+                                </span>
+                              )}
+                            </span>
                           </>
                         )
                       ) : (
@@ -646,9 +661,10 @@ export const LiveQuizPage: React.FC = () => {
             />
           )}
 
-          {/* Virtual Prize Ladder (counts correct answers only) */}
+          {/* Virtual Prize Ladder (MEK wrong-answer drop to safe level) */}
           <PrizeLadderPanel
             ladder={room.prizeLadder}
+            mekState={mekState}
             correctCount={correctRevealedCount}
             incorrectCount={incorrectRevealedCount}
           />

@@ -1,16 +1,26 @@
 import React, { useState } from 'react';
-import { Trophy, ShieldCheck, ChevronDown, ChevronUp, CheckCircle2, XCircle } from 'lucide-react';
+import {
+  Trophy,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  XCircle,
+  TrendingDown,
+} from 'lucide-react';
 import type { PrizeStep } from '../../types';
-import { computeAchievedPrize, formatVirtualPrize } from '../../utils/scoring';
+import { formatVirtualPrize, type MekPrizeState } from '../../utils/scoring';
 
 interface PrizeLadderPanelProps {
   ladder: PrizeStep[];
+  mekState: MekPrizeState;
   correctCount: number;
   incorrectCount: number;
 }
 
 export const PrizeLadderPanel: React.FC<PrizeLadderPanelProps> = ({
   ladder,
+  mekState,
   correctCount,
   incorrectCount,
 }) => {
@@ -18,15 +28,11 @@ export const PrizeLadderPanel: React.FC<PrizeLadderPanelProps> = ({
 
   if (!ladder || ladder.length === 0) return null;
 
-  const safeCorrect = Math.max(0, Math.min(correctCount, ladder.length));
-  const earnedPrize = computeAchievedPrize(safeCorrect, ladder);
-  const nextStepIdx = safeCorrect; // 0-indexed next target step
+  const heldStep = mekState.currentStepIndex;
+  const nextStepIdx = heldStep;
   const nextStep = nextStepIdx < ladder.length ? ladder[nextStepIdx] : null;
   const nextSafeMilestone =
-    ladder.find((s) => s.isSafeLevel && s.questionNumber > safeCorrect) ?? null;
-  const achievedSafe = [...ladder]
-    .reverse()
-    .find((s) => s.isSafeLevel && s.questionNumber <= safeCorrect);
+    ladder.find((s) => s.isSafeLevel && s.questionNumber > mekState.safeStepNumber) ?? null;
 
   // Compact window centered around next target step when collapsed
   const anchorIdx = Math.min(nextStepIdx, ladder.length - 1);
@@ -41,10 +47,10 @@ export const PrizeLadderPanel: React.FC<PrizeLadderPanelProps> = ({
           <Trophy className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/80">
-              Earned Virtual Prize
+              Current Virtual Prize
             </span>
             <p className="font-mono text-base font-extrabold text-amber-300">
-              {formatVirtualPrize(earnedPrize)}
+              {formatVirtualPrize(mekState.currentPrize)}
               {nextStep && (
                 <span className="ml-2 font-sans text-[11px] font-medium text-slate-300">
                   Next correct: {formatVirtualPrize(nextStep.amount)}
@@ -53,11 +59,16 @@ export const PrizeLadderPanel: React.FC<PrizeLadderPanelProps> = ({
             </p>
             <div className="mt-0.5 flex flex-wrap items-center gap-2.5 text-[11px]">
               <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-                <CheckCircle2 className="h-3 w-3" /> {safeCorrect} correct
+                <CheckCircle2 className="h-3 w-3" /> {correctCount} correct
               </span>
               {incorrectCount > 0 && (
                 <span className="inline-flex items-center gap-1 font-semibold text-red-300">
-                  <XCircle className="h-3 w-3" /> {incorrectCount} wrong (₹0)
+                  <XCircle className="h-3 w-3" /> {incorrectCount} wrong
+                </span>
+              )}
+              {mekState.totalLostAmount > 0 && (
+                <span className="inline-flex items-center gap-1 font-semibold text-rose-300">
+                  <TrendingDown className="h-3 w-3" /> Lost {formatVirtualPrize(mekState.totalLostAmount)}
                 </span>
               )}
             </div>
@@ -75,32 +86,36 @@ export const PrizeLadderPanel: React.FC<PrizeLadderPanelProps> = ({
       </div>
 
       <p className="mt-1.5 text-[10px] text-slate-400">
-        Only correct answers advance the ladder — wrong &amp; skipped answers add ₹0.
+        MEK rule: Correct answers climb the ladder. A wrong answer drops your prize back to the last locked Safe Level (or ₹0).
       </p>
 
-      {achievedSafe && (
+      {mekState.safePrize > 0 ? (
         <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
-          <ShieldCheck className="h-3.5 w-3.5" /> Safe level unlocked: {formatVirtualPrize(achievedSafe.amount)}
+          <ShieldCheck className="h-3.5 w-3.5" /> Safe level locked: {formatVirtualPrize(mekState.safePrize)} (guaranteed minimum)
         </p>
-      )}
-      {!achievedSafe && nextSafeMilestone && (
-        <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
-          <ShieldCheck className="h-3.5 w-3.5 text-amber-300/60" /> Next safe level: {formatVirtualPrize(nextSafeMilestone.amount)} ({nextSafeMilestone.questionNumber} correct)
-        </p>
+      ) : (
+        nextSafeMilestone && (
+          <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+            <ShieldCheck className="h-3.5 w-3.5 text-amber-300/60" /> First safe level: {formatVirtualPrize(nextSafeMilestone.amount)} (rung #{nextSafeMilestone.questionNumber})
+          </p>
+        )
       )}
 
       <div className={`mt-2.5 qb-scroll overflow-y-auto space-y-1 pr-0.5 ${expanded ? 'max-h-56' : ''}`}>
         {displaySteps.map((step) => {
-          const isEarned = step.questionNumber <= safeCorrect;
-          const isNextTarget = step.questionNumber === safeCorrect + 1;
+          const isHeld = step.questionNumber <= heldStep;
+          const isNextTarget = step.questionNumber === heldStep + 1;
+          const isLockedSafe = step.isSafeLevel && step.questionNumber <= mekState.safeStepNumber;
           return (
             <div
               key={step.questionNumber}
               className={`flex items-center justify-between rounded-lg px-2.5 py-1 text-xs font-semibold ${
                 isNextTarget
                   ? 'border border-amber-300/70 bg-gradient-to-r from-amber-500/30 to-amber-600/20 text-amber-100'
-                  : isEarned
-                  ? 'border border-emerald-400/30 bg-emerald-500/12 text-emerald-200'
+                  : isLockedSafe
+                  ? 'border border-emerald-300/50 bg-emerald-500/18 text-emerald-100'
+                  : isHeld
+                  ? 'border border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
                   : step.isSafeLevel
                   ? 'border border-amber-400/25 bg-white/5 text-amber-200'
                   : 'text-slate-400'
@@ -108,8 +123,12 @@ export const PrizeLadderPanel: React.FC<PrizeLadderPanelProps> = ({
             >
               <span className="flex items-center gap-1.5">
                 <span className="font-mono w-8">#{step.questionNumber}</span>
-                {step.isSafeLevel && <ShieldCheck className="h-3 w-3 text-amber-300" />}
-                {isEarned && <CheckCircle2 className="h-3 w-3 text-emerald-300" />}
+                {step.isSafeLevel && (
+                  <ShieldCheck
+                    className={`h-3 w-3 ${isLockedSafe ? 'text-emerald-300' : 'text-amber-300'}`}
+                  />
+                )}
+                {isHeld && !isLockedSafe && <CheckCircle2 className="h-3 w-3 text-emerald-300" />}
               </span>
               <span className="font-mono">{formatVirtualPrize(step.amount)}</span>
             </div>

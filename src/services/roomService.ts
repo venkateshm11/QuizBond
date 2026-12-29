@@ -40,10 +40,11 @@ import {
 } from '../utils/validation';
 import {
   calculateAccuracy,
-  computeAchievedPrize,
+  computeMekPrize,
   generateFallbackHint,
   generateSimulatedAudiencePoll,
   pickFiftyFiftyEliminations,
+  type PrizeOutcome,
 } from '../utils/scoring';
 
 const BATCH_LIMIT = 400;
@@ -750,70 +751,105 @@ export async function navigateToQuestionOrder(
 export async function endQuizRoom(room: Room): Promise<QuizResult> {
   const db = requireDb();
 
-  // Compute authoritative results from Host-only answer keys + submissions
-  const [answerKeys, subSnap] = await Promise.all([
+  // Compute authoritative results from Host-only answer keys + submissions + existing reveals
+  const [answerKeys, subSnap, existingRevealsSnap] = await Promise.all([
     getAllRoomAnswerKeys(room.roomId),
     getDocs(collection(db, 'rooms', room.roomId, 'submissions')),
+    getDocs(collection(db, 'rooms', room.roomId, 'revealedAnswers')),
   ]);
 
-  const submissionsMap: Record<string, OptionKey> = {};
+  const submissionsMap: Record<string, { option: OptionKey; submittedAtMs?: number }> = {};
   subSnap.docs.forEach((d) => {
-    const opt = d.data().selectedOption as OptionKey | undefined;
-    if (opt) submissionsMap[d.id] = opt;
+    const data = d.data();
+    const opt = data.selectedOption as OptionKey | undefined;
+    const ts = data.submittedAt as Timestamp | undefined;
+    if (opt) {
+      submissionsMap[d.id] = {
+        option: opt,
+        submittedAtMs: ts ? ts.toMillis() : undefined,
+      };
+    }
+  });
+
+  const existingRevealsMap: Record<string, { revealedAtMs?: number }> = {};
+  existingRevealsSnap.docs.forEach((d) => {
+    const ts = d.data().revealedAt as Timestamp | undefined;
+    existingRevealsMap[d.id] = {
+      revealedAtMs: ts ? ts.toMillis() : undefined,
+    };
   });
 
   let correctAnswers = 0;
   let incorrectAnswers = 0;
   let unansweredQuestions = 0;
+  const prizeOutcomes: PrizeOutcome[] = [];
 
-  // Publish all revealed answers on end so both users can review every question
+  // Publish only unrevealed answers so existing revealedAt chronology stays intact
   const revealBatch = writeBatch(db);
+  let hasNewReveals = false;
   for (let i = 0; i < room.questionOrderIds.length; i++) {
     const qId = room.questionOrderIds[i];
     const key = answerKeys[qId];
-    const selected = submissionsMap[qId] ?? null;
+    const sub = submissionsMap[qId];
+    const selected = sub?.option ?? null;
+    const isCorrect = selected !== null && Boolean(key && selected === key.correctOption);
 
     if (!selected) {
       unansweredQuestions++;
-    } else if (key && selected === key.correctOption) {
+    } else if (isCorrect) {
       correctAnswers++;
     } else {
       incorrectAnswers++;
     }
 
+    prizeOutcomes.push({
+      answered: selected !== null,
+      isCorrect,
+      timestampMs: existingRevealsMap[qId]?.revealedAtMs ?? sub?.submittedAtMs,
+      order: i,
+    });
+
     if (key) {
-      revealBatch.set(
-        doc(db, 'rooms', room.roomId, 'revealedAnswers', qId),
-        {
+      const existingRev = existingRevealsMap[qId];
+      if (!existingRev) {
+        hasNewReveals = true;
+        revealBatch.set(doc(db, 'rooms', room.roomId, 'revealedAnswers', qId), {
           questionId: qId,
           questionNumber: i + 1,
           correctOption: key.correctOption,
           explanation: key.explanation || null,
           showExplanation: true,
           selectedOption: selected,
-          isCorrect: selected !== null && selected === key.correctOption,
+          isCorrect,
           revealedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } else {
+        // Ensure explanation is visible on review without overwriting revealedAt
+        revealBatch.set(
+          doc(db, 'rooms', room.roomId, 'revealedAnswers', qId),
+          {
+            explanation: key.explanation || null,
+            showExplanation: true,
+            selectedOption: selected,
+            isCorrect,
+          },
+          { merge: true }
+        );
+        hasNewReveals = true;
+      }
     }
   }
-  await revealBatch.commit();
+  if (hasNewReveals) {
+    await revealBatch.commit();
+  }
 
   const answered = correctAnswers + incorrectAnswers;
   const accuracy = calculateAccuracy(correctAnswers, answered);
-  const virtualPrize = computeAchievedPrize(correctAnswers, room.prizeLadder);
+  // MEK / KBC deduction rule: wrong answer drops back to last locked safe level (or ₹0)
+  const mekState = computeMekPrize(prizeOutcomes, room.prizeLadder);
+  const virtualPrize = mekState.currentPrize;
   const startedMs = room.startedAt ? room.startedAt.toMillis() : Date.now();
   const durationSeconds = Math.max(0, Math.round((Date.now() - startedMs) / 1000));
-
-  await updateDoc(doc(db, 'rooms', room.roomId), {
-    status: 'ended',
-    answerLocked: true,
-    answerRevealed: true,
-    explanationVisible: true,
-    endedAt: serverTimestamp(),
-  });
-  await updateDoc(doc(db, 'roomCodes', room.roomCode), { status: 'ended' });
 
   const baseResult = {
     roomId: room.roomId,
@@ -832,49 +868,21 @@ export async function endQuizRoom(room: Room): Promise<QuizResult> {
     endedAt: serverTimestamp(),
   };
 
-  await setDoc(doc(db, 'rooms', room.roomId, 'results', room.hostId), {
-    ...baseResult,
-    userId: room.hostId,
-    role: 'host',
-  });
-
-  await setDoc(
-    doc(db, 'history', room.hostId, 'rooms', room.roomId),
-    {
-      roomId: room.roomId,
-      roomCode: room.roomCode,
-      quizTitle: room.quizTitle,
-      role: 'host',
-      hostId: room.hostId,
-      hostName: room.hostName,
-      contestantId: room.contestantId,
-      contestantName: room.contestantName,
-      totalQuestions: room.totalQuestions,
-      correctAnswers,
-      incorrectAnswers,
-      unansweredQuestions,
-      accuracy,
-      virtualPrize,
-      status: 'ended',
-      endedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
-
-  if (room.contestantId) {
-    await setDoc(doc(db, 'rooms', room.roomId, 'results', room.contestantId), {
+  // CRITICAL: Write results & history BEFORE setting room status = 'ended'
+  // so both Host & Contestant see results IMMEDIATELY upon auto-redirect!
+  const writePromises: Promise<void>[] = [
+    setDoc(doc(db, 'rooms', room.roomId, 'results', room.hostId), {
       ...baseResult,
-      userId: room.contestantId,
-      role: 'contestant',
-    });
-
-    await setDoc(
-      doc(db, 'history', room.contestantId, 'rooms', room.roomId),
+      userId: room.hostId,
+      role: 'host',
+    }),
+    setDoc(
+      doc(db, 'history', room.hostId, 'rooms', room.roomId),
       {
         roomId: room.roomId,
         roomCode: room.roomCode,
         quizTitle: room.quizTitle,
-        role: 'contestant',
+        role: 'host',
         hostId: room.hostId,
         hostName: room.hostName,
         contestantId: room.contestantId,
@@ -889,8 +897,52 @@ export async function endQuizRoom(room: Room): Promise<QuizResult> {
         endedAt: serverTimestamp(),
       },
       { merge: true }
+    ),
+  ];
+
+  if (room.contestantId) {
+    writePromises.push(
+      setDoc(doc(db, 'rooms', room.roomId, 'results', room.contestantId), {
+        ...baseResult,
+        userId: room.contestantId,
+        role: 'contestant',
+      }),
+      setDoc(
+        doc(db, 'history', room.contestantId, 'rooms', room.roomId),
+        {
+          roomId: room.roomId,
+          roomCode: room.roomCode,
+          quizTitle: room.quizTitle,
+          role: 'contestant',
+          hostId: room.hostId,
+          hostName: room.hostName,
+          contestantId: room.contestantId,
+          contestantName: room.contestantName,
+          totalQuestions: room.totalQuestions,
+          correctAnswers,
+          incorrectAnswers,
+          unansweredQuestions,
+          accuracy,
+          virtualPrize,
+          status: 'ended',
+          endedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
     );
   }
+
+  await Promise.all(writePromises);
+
+  // Now flip room status to 'ended' — listeners navigate straight to ready results!
+  await updateDoc(doc(db, 'rooms', room.roomId), {
+    status: 'ended',
+    answerLocked: true,
+    answerRevealed: true,
+    explanationVisible: true,
+    endedAt: serverTimestamp(),
+  });
+  await updateDoc(doc(db, 'roomCodes', room.roomCode), { status: 'ended' });
 
   return {
     ...baseResult,
@@ -982,6 +1034,44 @@ export async function activateLifeline(
 // ---------------------------------------------------------------------------
 // RESULTS & HISTORY
 // ---------------------------------------------------------------------------
+
+export function subscribeToRoomResults(
+  roomId: string,
+  userId: string,
+  onData: (result: QuizResult | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const db = requireDb();
+  return onSnapshot(
+    doc(db, 'rooms', roomId, 'results', userId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      onData({
+        roomId: String(d.roomId ?? roomId),
+        quizTitle: String(d.quizTitle ?? 'Quiz'),
+        userId: String(d.userId ?? userId),
+        role: (d.role === 'host' ? 'host' : 'contestant') as UserRole,
+        hostId: String(d.hostId ?? ''),
+        hostName: String(d.hostName ?? 'Host'),
+        contestantId: d.contestantId ? String(d.contestantId) : null,
+        contestantName: d.contestantName ? String(d.contestantName) : null,
+        totalQuestions: Number(d.totalQuestions ?? 0),
+        correctAnswers: Number(d.correctAnswers ?? 0),
+        incorrectAnswers: Number(d.incorrectAnswers ?? 0),
+        unansweredQuestions: Number(d.unansweredQuestions ?? 0),
+        accuracy: Number(d.accuracy ?? 0),
+        virtualPrize: Number(d.virtualPrize ?? 0),
+        durationSeconds: Number(d.durationSeconds ?? 0),
+        endedAt: (d.endedAt as Timestamp) ?? null,
+      });
+    },
+    (err) => onError?.(err)
+  );
+}
 
 export async function getRoomResults(roomId: string, userId: string): Promise<QuizResult | null> {
   const db = requireDb();

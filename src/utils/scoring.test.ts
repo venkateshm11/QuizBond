@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateAccuracy,
   computeAchievedPrize,
+  computeMekPrize,
   formatVirtualPrize,
   generateFallbackHint,
   generatePrizeLadder,
@@ -42,6 +43,50 @@ describe('scoring & lifelines utils', () => {
     expect(computeAchievedPrize(3, ladder)).toBe(ladder[2].amount);
     // Never exceeds ladder length
     expect(computeAchievedPrize(99, ladder)).toBe(ladder[9].amount);
+  });
+
+  it('applies MEK wrong-answer deduction back to last locked safe level (or ₹0)', () => {
+    const ladder = generatePrizeLadder(15); // safe levels at 5 (₹10,000) and 10 (₹3,20,000)
+    const safe5 = ladder.find((s) => s.isSafeLevel)!;
+
+    // 4 right, then 1 wrong before reaching safe level -> drops to ₹0!
+    const dropToZero = computeMekPrize(
+      [
+        { answered: true, isCorrect: true, timestampMs: 1 },
+        { answered: true, isCorrect: true, timestampMs: 2 },
+        { answered: true, isCorrect: true, timestampMs: 3 },
+        { answered: true, isCorrect: true, timestampMs: 4 },
+        { answered: true, isCorrect: false, timestampMs: 5 },
+      ],
+      ladder
+    );
+    expect(dropToZero.currentPrize).toBe(0);
+    expect(dropToZero.safePrize).toBe(0);
+    expect(dropToZero.droppedAmount).toBe(ladder[3].amount);
+    expect(dropToZero.totalLostAmount).toBe(ladder[3].amount);
+
+    // Reach safe level (5 right), get 2 more right (rung 7), then 1 wrong -> drops to safe level 5!
+    const outcomes = [];
+    for (let i = 1; i <= safe5.questionNumber + 2; i++) {
+      outcomes.push({ answered: true, isCorrect: true, timestampMs: i });
+    }
+    outcomes.push({ answered: true, isCorrect: false, timestampMs: 99 });
+
+    const dropToSafe = computeMekPrize(outcomes, ladder);
+    expect(dropToSafe.currentPrize).toBe(safe5.amount);
+    expect(dropToSafe.safePrize).toBe(safe5.amount);
+    expect(dropToSafe.droppedAmount).toBe(ladder[safe5.questionNumber + 1].amount - safe5.amount);
+
+    // Skipped / unanswered questions neither add nor deduct money
+    const withSkip = computeMekPrize(
+      [
+        { answered: true, isCorrect: true, timestampMs: 1 },
+        { answered: false, isCorrect: false, timestampMs: 2 },
+      ],
+      ladder
+    );
+    expect(withSkip.currentPrize).toBe(ladder[0].amount);
+    expect(withSkip.totalLostAmount).toBe(0);
   });
 
   it('50:50 eliminates exactly two wrong options', () => {

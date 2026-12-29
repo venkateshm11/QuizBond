@@ -94,6 +94,99 @@ export function calculateAccuracy(correct: number, answered: number): number {
   return Math.round((correct / answered) * 1000) / 10;
 }
 
+export interface PrizeOutcome {
+  isCorrect: boolean;
+  answered: boolean;
+  /** Optional sort timestamp in milliseconds (e.g. revealedAt / submittedAt) */
+  timestampMs?: number;
+  /** Fallback order index */
+  order?: number;
+}
+
+export interface MekPrizeState {
+  currentPrize: number;
+  safePrize: number;
+  currentStepIndex: number;
+  safeStepNumber: number;
+  droppedAmount: number;
+  totalLostAmount: number;
+}
+
+/**
+ * Meelo Evaru Koteswarudu (MEK) / KBC style prize ladder calculation:
+ * - Each correct answer climbs one rung on the prize ladder.
+ * - Passing a safe level (isSafeLevel: true) locks that guaranteed floor.
+ * - A WRONG answer deducts prize money back down to the last unlocked safe level
+ *   (or ₹0 if no safe level has been locked yet).
+ * - Unanswered / skipped questions neither add nor deduct prize money.
+ */
+export function computeMekPrize(
+  outcomes: PrizeOutcome[],
+  prizeLadder: PrizeStep[]
+): MekPrizeState {
+  if (prizeLadder.length === 0 || outcomes.length === 0) {
+    return {
+      currentPrize: 0,
+      safePrize: 0,
+      currentStepIndex: 0,
+      safeStepNumber: 0,
+      droppedAmount: 0,
+      totalLostAmount: 0,
+    };
+  }
+
+  const ordered = [...outcomes].sort((a, b) => {
+    const tA = a.timestampMs ?? Number.MAX_SAFE_INTEGER;
+    const tB = b.timestampMs ?? Number.MAX_SAFE_INTEGER;
+    if (tA !== tB) return tA - tB;
+    return (a.order ?? 0) - (b.order ?? 0);
+  });
+
+  let step = 0; // 0 = ₹0, 1 = prizeLadder[0], ...
+  let safeStep = 0; // 0 = no safe level locked yet
+  let totalLost = 0;
+  let lastDropped = 0;
+
+  const amountAt = (s: number): number => {
+    if (s <= 0) return 0;
+    const idx = Math.min(s - 1, prizeLadder.length - 1);
+    return prizeLadder[idx]?.amount ?? 0;
+  };
+
+  for (const outcome of ordered) {
+    if (!outcome.answered) {
+      lastDropped = 0;
+      continue;
+    }
+
+    if (outcome.isCorrect) {
+      step = Math.min(step + 1, prizeLadder.length);
+      const reachedStep = prizeLadder[step - 1];
+      if (reachedStep?.isSafeLevel) {
+        safeStep = Math.max(safeStep, step);
+      }
+      lastDropped = 0;
+    } else {
+      // Wrong answer: drop back to the last locked safe level (or ₹0)
+      const before = amountAt(step);
+      step = Math.min(step, safeStep);
+      const after = amountAt(step);
+      const loss = Math.max(0, before - after);
+      lastDropped = loss;
+      totalLost += loss;
+    }
+  }
+
+  return {
+    currentPrize: amountAt(step),
+    safePrize: amountAt(safeStep),
+    currentStepIndex: step,
+    safeStepNumber: safeStep,
+    droppedAmount: lastDropped,
+    totalLostAmount: totalLost,
+  };
+}
+
 export function computeAchievedPrize(
   correctCount: number,
   prizeLadder: PrizeStep[]

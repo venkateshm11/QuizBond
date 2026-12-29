@@ -21,7 +21,7 @@ import { useAuth } from '../../context/AuthContext';
 import {
   getAllRevealedAnswers,
   getAllRoomQuestions,
-  getRoomResults,
+  subscribeToRoomResults,
 } from '../../services/roomService';
 import {
   OPTION_KEYS,
@@ -48,33 +48,61 @@ export const ResultsPage: React.FC = () => {
     if (!roomId || !user) return;
     let active = true;
     setLoading(true);
-    Promise.all([
-      getRoomResults(roomId, user.uid),
-      getAllRoomQuestions(roomId),
-      getAllRevealedAnswers(roomId),
-    ])
-      .then(([res, qs, rev]) => {
+    setError('');
+
+    // Load questions & revealed answers for the review list
+    Promise.all([getAllRoomQuestions(roomId), getAllRevealedAnswers(roomId)])
+      .then(([qs, rev]) => {
         if (!active) return;
-        setResult(res);
         setQuestions(qs);
         setRevealedMap(rev);
-        if (!res) {
-          setError('Results are not available yet for this room.');
-        }
       })
       .catch((err) => {
         if (active) setError(getFirebaseErrorMessage(err));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
+
+    // Live-subscribe to results so even an instant redirect never flashes "Unavailable"
+    const unsub = subscribeToRoomResults(
+      roomId,
+      user.uid,
+      (res) => {
+        if (!active) return;
+        if (res) {
+          setResult(res);
+          setLoading(false);
+          setError('');
+          // Refresh revealed answers once results arrive so every explanation shows up
+          getAllRevealedAnswers(roomId)
+            .then((rev) => {
+              if (active) setRevealedMap(rev);
+            })
+            .catch(() => undefined);
+        }
+      },
+      (err) => {
+        if (active) {
+          setError(getFirebaseErrorMessage(err));
+          setLoading(false);
+        }
+      }
+    );
+
+    // Fallback timeout only if results genuinely never appear (e.g. room wasn't ended properly)
+    const timeoutId = window.setTimeout(() => {
+      if (active) {
+        setLoading(false);
+        setError((prev) => prev || 'Results are not available yet for this room.');
+      }
+    }, 8000);
 
     return () => {
       active = false;
+      window.clearTimeout(timeoutId);
+      unsub();
     };
   }, [roomId, user]);
 
-  if (loading) return <LoadingScreen message="Calculating final results…" />;
+  if (loading) return <LoadingScreen message="Finalizing your results…" />;
 
   if (error || !result || !user || !profile || !roomId) {
     return (
