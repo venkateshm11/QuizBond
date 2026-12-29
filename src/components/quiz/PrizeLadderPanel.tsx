@@ -86,7 +86,7 @@ export const PrizeLadderPanel: React.FC<PrizeLadderPanelProps> = ({
       </div>
 
       <p className="mt-1.5 text-[10px] text-slate-400">
-        MEK rule: Correct answers climb the ladder. A wrong answer drops your prize back to the last locked Safe Level (or ₹0).
+        Correct answers climb +1 rung. A wrong answer drops only 1 rung (never below a locked Safe Level or ₹0).
       </p>
 
       {mekState.safePrize > 0 ? (

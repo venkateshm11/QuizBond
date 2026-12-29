@@ -45,12 +45,12 @@ describe('scoring & lifelines utils', () => {
     expect(computeAchievedPrize(99, ladder)).toBe(ladder[9].amount);
   });
 
-  it('applies MEK wrong-answer deduction back to last locked safe level (or ₹0)', () => {
+  it('steps back only 1 rung on wrong answer and respects locked safe levels and ₹0 floor', () => {
     const ladder = generatePrizeLadder(15); // safe levels at 5 (₹10,000) and 10 (₹3,20,000)
     const safe5 = ladder.find((s) => s.isSafeLevel)!;
 
-    // 4 right, then 1 wrong before reaching safe level -> drops to ₹0!
-    const dropToZero = computeMekPrize(
+    // 4 right (rung 4 = ₹5,000), then 1 wrong -> steps back 1 rung to rung 3 (₹3,000)
+    const stepBack = computeMekPrize(
       [
         { answered: true, isCorrect: true, timestampMs: 1 },
         { answered: true, isCorrect: true, timestampMs: 2 },
@@ -60,22 +60,40 @@ describe('scoring & lifelines utils', () => {
       ],
       ladder
     );
-    expect(dropToZero.currentPrize).toBe(0);
-    expect(dropToZero.safePrize).toBe(0);
-    expect(dropToZero.droppedAmount).toBe(ladder[3].amount);
-    expect(dropToZero.totalLostAmount).toBe(ladder[3].amount);
+    expect(stepBack.currentStepIndex).toBe(3);
+    expect(stepBack.currentPrize).toBe(ladder[2].amount);
+    expect(stepBack.droppedAmount).toBe(ladder[3].amount - ladder[2].amount);
+    expect(stepBack.totalLostAmount).toBe(ladder[3].amount - ladder[2].amount);
 
-    // Reach safe level (5 right), get 2 more right (rung 7), then 1 wrong -> drops to safe level 5!
+    // Wrong answer at ₹0 stays at ₹0 (never negative)
+    const floorZero = computeMekPrize([{ answered: true, isCorrect: false, timestampMs: 1 }], ladder);
+    expect(floorZero.currentPrize).toBe(0);
+    expect(floorZero.droppedAmount).toBe(0);
+
+    // Reach safe level 5 (₹10,000), get 2 more right (rung 7), then 1 wrong -> steps back to rung 6 (NOT safe level 5!)
     const outcomes = [];
     for (let i = 1; i <= safe5.questionNumber + 2; i++) {
       outcomes.push({ answered: true, isCorrect: true, timestampMs: i });
     }
     outcomes.push({ answered: true, isCorrect: false, timestampMs: 99 });
 
-    const dropToSafe = computeMekPrize(outcomes, ladder);
-    expect(dropToSafe.currentPrize).toBe(safe5.amount);
-    expect(dropToSafe.safePrize).toBe(safe5.amount);
-    expect(dropToSafe.droppedAmount).toBe(ladder[safe5.questionNumber + 1].amount - safe5.amount);
+    const aboveSafeDrop = computeMekPrize(outcomes, ladder);
+    expect(aboveSafeDrop.currentStepIndex).toBe(safe5.questionNumber + 1);
+    expect(aboveSafeDrop.currentPrize).toBe(ladder[safe5.questionNumber].amount);
+    expect(aboveSafeDrop.safePrize).toBe(safe5.amount);
+    expect(aboveSafeDrop.droppedAmount).toBe(
+      ladder[safe5.questionNumber + 1].amount - ladder[safe5.questionNumber].amount
+    );
+
+    // Sitting right ON safe level 5 -> wrong answer is protected by safe floor (loss = ₹0)
+    const onSafeOutcomes = [];
+    for (let i = 1; i <= safe5.questionNumber; i++) {
+      onSafeOutcomes.push({ answered: true, isCorrect: true, timestampMs: i });
+    }
+    onSafeOutcomes.push({ answered: true, isCorrect: false, timestampMs: 99 });
+    const protectedBySafe = computeMekPrize(onSafeOutcomes, ladder);
+    expect(protectedBySafe.currentPrize).toBe(safe5.amount);
+    expect(protectedBySafe.droppedAmount).toBe(0);
 
     // Skipped / unanswered questions neither add nor deduct money
     const withSkip = computeMekPrize(

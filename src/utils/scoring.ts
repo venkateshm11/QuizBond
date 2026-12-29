@@ -113,11 +113,11 @@ export interface MekPrizeState {
 }
 
 /**
- * Meelo Evaru Koteswarudu (MEK) / KBC style prize ladder calculation:
- * - Each correct answer climbs one rung on the prize ladder.
+ * QuizBond Prize Ladder Rule (fair step-back deduction):
+ * - Each correct answer climbs +1 rung on the prize ladder.
  * - Passing a safe level (isSafeLevel: true) locks that guaranteed floor.
- * - A WRONG answer deducts prize money back down to the last unlocked safe level
- *   (or ₹0 if no safe level has been locked yet).
+ * - A WRONG answer steps back ONLY 1 rung (losing only the previous rung's prize)
+ *   and never drops below the last locked safe level or ₹0.
  * - Unanswered / skipped questions neither add nor deduct prize money.
  */
 export function computeMekPrize(
@@ -167,9 +167,9 @@ export function computeMekPrize(
       }
       lastDropped = 0;
     } else {
-      // Wrong answer: drop back to the last locked safe level (or ₹0)
+      // Wrong answer: step back only 1 rung (never below the last locked safe level or ₹0)
       const before = amountAt(step);
-      step = Math.min(step, safeStep);
+      step = Math.max(safeStep, step - 1);
       const after = amountAt(step);
       const loss = Math.max(0, before - after);
       lastDropped = loss;

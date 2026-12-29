@@ -378,7 +378,7 @@ export const LiveQuizPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <span
               className="hidden rounded-full border border-amber-400/45 bg-amber-500/15 px-3 py-1 font-mono text-xs font-extrabold text-amber-200 md:inline-flex"
-              title={`Current prize: ${formatVirtualPrize(mekState.currentPrize)} · Safe level: ${formatVirtualPrize(mekState.safePrize)} (wrong answer drops to safe level)`}
+              title={`Current prize: ${formatVirtualPrize(mekState.currentPrize)} · Safe level: ${formatVirtualPrize(mekState.safePrize)} (wrong answer drops 1 rung)`}
             >
               Prize: {formatVirtualPrize(mekState.currentPrize)}
             </span>
@@ -568,7 +568,7 @@ export const LiveQuizPage: React.FC = () => {
                               Incorrect — Correct Answer is Option {revealed.correctOption}
                               {mekState.droppedAmount > 0 && (
                                 <span className="ml-2 inline-block rounded-md bg-red-500/30 px-2 py-0.5 text-xs font-bold text-red-100">
-                                  −{formatVirtualPrize(mekState.droppedAmount)} (dropped to {formatVirtualPrize(mekState.safePrize)})
+                                  −{formatVirtualPrize(mekState.droppedAmount)} (now {formatVirtualPrize(mekState.currentPrize)})
                                 </span>
                               )}
                             </span>
